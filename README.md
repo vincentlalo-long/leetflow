@@ -5,6 +5,7 @@ A browser extension that syncs accepted LeetCode solutions to a GitHub repositor
 ## Features
 
 - **Accepted-only sync**: Automatically captures accepted submissions from LeetCode.com and LeetCode.cn.
+- **History import**: Bulk-import accepted submissions you solved before installing — the newest solution per problem and language — into the archive, review queue, and study-plan progress.
 - **Repository layout**: Saves solutions into numbered folders (`0001-two-sum/`) with proper file extensions and a generated problem `README.md`.
 - **Root catalog**: Maintains an index `README.md` organized by problem number and topic tags, wrapped in a `<!-- LEETFLOW:START/END -->` marker so anything you write around it is preserved.
 - **One commit per sync**: solution file, problem README, and root index are pushed in a single commit through the GitHub Git Data API.

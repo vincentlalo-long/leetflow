@@ -273,6 +273,49 @@ document.querySelector("#retry").addEventListener("click", async () => {
   button.textContent = "Sync / Retry now";
 });
 
+function sendToTab(tabId, payload) {
+  return new Promise((resolve) => {
+    try {
+      chrome.tabs.sendMessage(tabId, payload, (response) => {
+        const failure = chrome.runtime.lastError;
+        if (failure) {
+          resolve({ ok: false, error: failure.message || String(failure) });
+          return;
+        }
+        resolve(response || { ok: false, error: "No response from the LeetCode tab." });
+      });
+    } catch (error) {
+      resolve({ ok: false, error: error?.message || String(error) });
+    }
+  });
+}
+
+document.querySelector("#importHistory").addEventListener("click", async () => {
+  const button = document.querySelector("#importHistory");
+  button.disabled = true;
+  button.textContent = "Opening LeetCode…";
+  try {
+    const tabs = await chrome.tabs.query({
+      url: ["https://leetcode.com/*", "https://leetcode.cn/*"]
+    });
+    const target = tabs.find((tab) => tab.id != null && /\/problems\//.test(tab.url || ""));
+    if (target) {
+      const response = await sendToTab(target.id, { type: "backfill-history" });
+      if (response?.ok) {
+        showFeedback("Import started on the LeetCode tab — watch the on-page progress.");
+        return;
+      }
+    }
+    chrome.tabs.create({ url: "https://leetcode.com/problems/two-sum/#leetflow-backfill" });
+    showFeedback("Opened LeetCode — the import starts automatically on that tab.");
+  } catch (error) {
+    showFeedback(`⚠️ ${error?.message || String(error)}`, "error");
+  } finally {
+    button.disabled = false;
+    button.textContent = "Import history";
+  }
+});
+
 document.querySelector("#exportAnki").addEventListener("click", async () => {
   const response = await send("get-state");
   if (!response.ok) return;

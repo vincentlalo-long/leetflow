@@ -327,6 +327,92 @@ export async function enqueue(rawProblem) {
   return response;
 }
 
+export async function enqueueBatch(rawProblems, options = {}) {
+  const list = Array.isArray(rawProblems) ? rawProblems : [];
+  const resolved = [];
+  const errors = [];
+
+  for (const raw of list) {
+    try {
+      const incoming = normalizeIncoming(raw);
+      const problem = await resolveProblemMetadata(incoming);
+      if (!problem.slug && !problem.title) {
+        throw new Error("Could not read the problem from LeetCode.");
+      }
+      resolved.push(problem);
+    } catch (error) {
+      errors.push(error?.message || String(error));
+    }
+  }
+
+  const counts = await withStateLock(async () => {
+    const state = await loadState();
+    const configured = isConfigured(state.settings);
+    const autoSync = Boolean(state.settings.autoSync);
+    const now = new Date().toISOString();
+    let queued = 0;
+    let unchanged = 0;
+
+    for (const problem of resolved) {
+      const key = problemKey(problem);
+      const existing = state.problems[key];
+      const effective = inheritMissing(existing, problem);
+      if (sameSolution(existing, effective)) {
+        unchanged += 1;
+        continue;
+      }
+
+      const merged = { ...(existing || {}), ...effective };
+      if (existing?.review) merged.review = existing.review;
+      merged.solutions = upsertSolution(existing, effective);
+      const reviewed = ensureReview(merged);
+      state.problems[key] = reviewed;
+
+      const job = state.queue.find((item) => item?.key === key);
+      if (job) {
+        job.problem = reviewed;
+        job.status = "pending";
+        job.error = "";
+        job.attempts = 0;
+        job.updatedAt = now;
+        job.edit = false;
+      } else {
+        state.queue.push({
+          key,
+          problem: reviewed,
+          attempts: 0,
+          status: "pending",
+          createdAt: now
+        });
+      }
+      queued += 1;
+    }
+
+    if (queued > 0) {
+      state.lastError = "";
+      await saveState(state);
+    }
+    return { configured, autoSync, queued, unchanged };
+  });
+
+  const result = {
+    ok: true,
+    configured: counts.configured,
+    autoSync: counts.autoSync,
+    queued: counts.queued,
+    unchanged: counts.unchanged,
+    failed: errors.length,
+    errors,
+    syncResult: null
+  };
+
+  if (options.deferSync !== true && result.configured && result.autoSync && result.queued > 0) {
+    result.syncResult = await runQueue();
+  }
+
+  return result;
+}
+
 export async function saveProblemEdits(key, index, fields) {
   const response = await withStateLock(async () => {
     const state = await loadState();

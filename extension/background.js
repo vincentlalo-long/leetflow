@@ -4,6 +4,7 @@ import {
   QUEUE_ALARM,
   clearFailedJobs,
   enqueue,
+  enqueueBatch,
   findSolutionFor,
   getReviewState,
   gradeReviewJob,
@@ -75,6 +76,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return false;
     case "accepted-solution":
       return respond(sendResponse, withBadge(enqueue(message.problem)));
+    case "import-solutions":
+      return respond(
+        sendResponse,
+        withBadge(enqueueBatch(message.problems, { deferSync: Boolean(message.deferSync) }))
+      );
     case "retry-queue":
       return respond(sendResponse, withBadge(retryQueue()));
     case "clear-failed":

@@ -12,6 +12,7 @@ import {
 const {
   MAX_JOB_ATTEMPTS,
   enqueue,
+  enqueueBatch,
   resetQueueForTests,
   resolveProblemMetadata,
   runQueue
@@ -415,4 +416,43 @@ test("syncing a second language keeps one folder, one README and one index row",
   const rows = root.split("\n").filter((line) => /^\| 1 \|/.test(line));
   assert.equal(rows.length, 1, "the index does not list the same problem twice");
   assert.match(rows[0], /Python3, C\+\+/);
+});
+
+test("enqueueBatch syncs several imported problems in one commit", async () => {
+  const { router, repo, git } = setup();
+
+  const response = await enqueueBatch([
+    solution(),
+    solution({
+      number: "2",
+      slug: "add-two-numbers",
+      title: "Add Two Numbers",
+      code: "class Solution:\n    pass"
+    })
+  ]);
+
+  assert.equal(response.queued, 2);
+  assert.equal(response.failed, 0);
+  assert.equal(response.syncResult.synced, 2);
+  assert.equal(treeCalls(router).length, 1, "a batch still produces one commit");
+  assert.equal(repo.commits.length, 1);
+
+  const files = git.files();
+  assert.ok(files.includes("LeetCode/0001-two-sum/two-sum.py"));
+  assert.ok(files.includes("LeetCode/0002-add-two-numbers/add-two-numbers.py"));
+});
+
+test("enqueueBatch can defer syncing so callers can batch the commit", async () => {
+  const { router, repo } = setup();
+
+  const response = await enqueueBatch([solution()], { deferSync: true });
+
+  assert.equal(response.queued, 1);
+  assert.equal(response.syncResult, null);
+  assert.equal(treeCalls(router).length, 0);
+  assert.equal(repo.commits.length, 0);
+
+  const state = await loadState();
+  assert.equal(state.queue.length, 1);
+  assert.equal(state.queue[0].status, "pending");
 });

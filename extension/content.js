@@ -783,6 +783,207 @@ function sendSolution(problem) {
   });
 }
 
+function readCookie(name) {
+  try {
+    const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
+    return match ? decodeURIComponent(match[1]) : "";
+  } catch {
+    return "";
+  }
+}
+
+function sendRuntime(type, payload = {}) {
+  return new Promise((resolve) => {
+    try {
+      chrome.runtime.sendMessage({ type, ...payload }, (response) => {
+        const failure = chrome.runtime.lastError;
+        if (failure) {
+          resolve({ ok: false, error: failure.message || String(failure) });
+          return;
+        }
+        resolve(response || { ok: false, error: "The extension background did not respond." });
+      });
+    } catch (error) {
+      resolve({ ok: false, error: error?.message || String(error) });
+    }
+  });
+}
+
+function openBackfillToast(controller) {
+  const toast = showToast(`
+    <div class="leetflow-header">
+      <span class="leetflow-title">📥 Importing history…</span>
+      <button class="leetflow-close-x" id="leetflow-backfill-cancel">✕</button>
+    </div>
+    <p id="leetflow-backfill-message" style="margin: 8px 0; font-size: 12px; color: #57606a; line-height: 1.4;">Starting…</p>
+    ${location.hostname.includes("leetcode.cn") ? `<p style="margin: 0 0 8px; font-size: 12px; color: #9a6700; line-height: 1.4;">leetcode.cn is rate-limited, so fetching code can take several minutes. Keep this tab open.</p>` : ""}
+    <div style="height: 6px; border-radius: 999px; background: #eaeef2; overflow: hidden;">
+      <div id="leetflow-backfill-fill" style="height: 100%; width: 0%; background: #1a7f37; transition: width 0.2s ease;"></div>
+    </div>
+    <div class="leetflow-footer">
+      <button class="leetflow-btn-secondary" id="leetflow-backfill-stop">Cancel</button>
+    </div>
+  `);
+  const stop = () => controller.abort();
+  toast.querySelector("#leetflow-backfill-cancel")?.addEventListener("click", stop);
+  toast.querySelector("#leetflow-backfill-stop")?.addEventListener("click", stop);
+  return toast;
+}
+
+function updateBackfillToast(toast, progress = {}) {
+  const message = toast?.querySelector("#leetflow-backfill-message");
+  const fill = toast?.querySelector("#leetflow-backfill-fill");
+  if (message && progress.message) message.textContent = progress.message;
+  if (fill) {
+    const total = Number(progress.total) || 0;
+    const done = Number(progress.done) || 0;
+    const percent = total > 0 ? Math.max(0, Math.min(100, Math.round((done / total) * 100))) : 5;
+    fill.style.width = `${percent}%`;
+  }
+}
+
+let backfillRunning = false;
+
+async function startBackfill() {
+  if (backfillRunning) return;
+  backfillRunning = true;
+  isPrompting = true;
+  const controller = new AbortController();
+  const toast = openBackfillToast(controller);
+
+  try {
+    const { runBackfill, DEFAULT_MAX_ITEMS } = await import(
+      chrome.runtime.getURL("backfill.js")
+    );
+    const endpoint = location.hostname.includes("leetcode.cn")
+      ? "https://leetcode.cn/graphql"
+      : "https://leetcode.com/graphql";
+    const csrf = readCookie("csrftoken");
+    const graphql = async (query, variables) => {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(csrf ? { "x-csrftoken": csrf } : {})
+        },
+        body: JSON.stringify({ query, variables }),
+        credentials: "same-origin",
+        signal: controller.signal
+      });
+      if (!response.ok) {
+        throw new Error(`LeetCode request failed (HTTP ${response.status}).`);
+      }
+      const payload = await response.json();
+      if (Array.isArray(payload.errors) && payload.errors.length) {
+        throw new Error(payload.errors[0]?.message || "LeetCode GraphQL error.");
+      }
+      return payload.data || {};
+    };
+
+    const result = await runBackfill({
+      graphql,
+      signal: controller.signal,
+      host: location.hostname,
+      maxItems: DEFAULT_MAX_ITEMS,
+      perLanguage: true,
+      pacingMs: location.hostname.includes("leetcode.cn") ? 10000 : 450,
+      onProgress: (progress) => updateBackfillToast(toast, progress)
+    });
+
+    if (!result.problems.length) {
+      showSyncError(result.errors[0] || "No accepted submissions were found to import.");
+      return;
+    }
+
+    let queued = 0;
+    let unchanged = 0;
+    let failed = result.skipped;
+    let configured = false;
+    let autoSync = false;
+    const chunkSize = 5;
+
+    for (let index = 0; index < result.problems.length; index += chunkSize) {
+      const chunk = result.problems.slice(index, index + chunkSize);
+      const done = Math.min(index + chunk.length, result.problems.length);
+      updateBackfillToast(toast, {
+        message: `Saving ${done}/${result.problems.length} to your archive…`,
+        done,
+        total: result.problems.length
+      });
+      const response = await sendRuntime("import-solutions", { problems: chunk, deferSync: true });
+      if (!response?.ok) {
+        throw new Error(response?.error || "Could not save the imported solutions.");
+      }
+      queued += response.queued || 0;
+      unchanged += response.unchanged || 0;
+      failed += response.failed || 0;
+      configured = Boolean(response.configured);
+      autoSync = Boolean(response.autoSync);
+    }
+
+    if (configured && autoSync) {
+      updateBackfillToast(toast, {
+        message: "Syncing to GitHub…",
+        done: result.problems.length,
+        total: result.problems.length
+      });
+      const sync = await sendRuntime("retry-queue");
+      if (!sync?.ok) throw new Error(sync?.error || "GitHub sync failed.");
+      if (sync.rateLimited) {
+        showSyncError("GitHub rate limit reached. LeetFlow will retry automatically.");
+        return;
+      }
+      if (sync.failed > 0) {
+        showSyncError(sync.errors?.[0] || "GitHub sync failed.");
+        return;
+      }
+      const parts = [`Imported ${queued} solution${queued === 1 ? "" : "s"}`];
+      if (unchanged) parts.push(`${unchanged} already synced`);
+      if (failed) parts.push(`${failed} skipped`);
+      showSyncSuccess(parts.join(" · "));
+      return;
+    }
+
+    const parts = [`Imported ${queued} solution${queued === 1 ? "" : "s"} locally`];
+    if (unchanged) parts.push(`${unchanged} already synced`);
+    if (failed) parts.push(`${failed} skipped`);
+    parts.push(configured ? "auto-sync is off" : "connect GitHub to sync");
+    showSyncSuccess(parts.join(" · "));
+  } catch (error) {
+    if (error?.name === "AbortError") {
+      showSyncSuccess("Import cancelled.");
+    } else {
+      showSyncError(error?.message || String(error));
+    }
+  } finally {
+    backfillRunning = false;
+  }
+}
+
+function maybeStartBackfillFromHash() {
+  if (location.hash !== "#leetflow-backfill") return;
+  try {
+    history.replaceState(null, "", `${location.pathname}${location.search}`);
+  } catch {
+    /* ignore */
+  }
+  startBackfill();
+}
+
+window.addEventListener("hashchange", maybeStartBackfillFromHash);
+
+try {
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message?.type === "backfill-history") {
+      startBackfill();
+      sendResponse({ ok: true, started: true });
+    }
+    return false;
+  });
+} catch {
+  /* messaging is optional */
+}
+
 let isSyncing = false;
 let acceptedState = null;
 
@@ -906,4 +1107,5 @@ setTimeout(() => {
   setupTimerBadge();
   checkSlugChange();
   syncIfAccepted();
+  maybeStartBackfillFromHash();
 }, 1500);

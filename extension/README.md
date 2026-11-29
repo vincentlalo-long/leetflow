@@ -48,6 +48,16 @@ The options page verifies that the repository is reachable before saving, but a 
 
 The extension never runs a second local judge. The official LeetCode result is the source of truth.
 
+## Importing your history
+
+Use **Import history** in the popup to backfill accepted submissions you solved before installing LeetFlow.
+
+- The import runs on a LeetCode tab so it can reuse your signed-in session.
+- It keeps the newest accepted solution per problem and language.
+- Up to 100 solutions are imported per run; run it again to continue — solutions already synced are skipped.
+- `leetcode.com` fetches code at a moderate pace. `leetcode.cn` is rate-limited and can take several minutes, so keep the tab open.
+- Imported solutions have no notes or complexity yet; add them later from the problem library.
+
 ## Review workflow
 
 Every accepted problem is added to the local review queue in extension storage.

@@ -1,0 +1,108 @@
+name: Bug report
+description: Report a problem with capture, sync, history import, or the dashboard.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve LeetFlow. Before filing, search existing issues to avoid duplicates.
+
+        Do not include your GitHub token, LeetCode cookies, or storage exports. For security issues, use the private advisory link instead of this form.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and its impact.
+      placeholder: When I submit an accepted solution, ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the problem slug and any relevant settings.
+      placeholder: |
+        1. Open ...
+        2. Solve ...
+        3. Click ...
+        4. See ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Extension version
+      description: Shown on the browser's extensions page or in the popup.
+      placeholder: 0.9.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: browser
+    attributes:
+      label: Browser
+      options:
+        - Chrome
+        - Edge
+        - Firefox
+        - Other (mention in description)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: site
+    attributes:
+      label: LeetCode site
+      options:
+        - leetcode.com
+        - leetcode.cn
+        - Both
+        - Not LeetCode-related
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Capturing accepted solutions
+        - GitHub sync or queue
+        - History import
+        - Review dashboard
+        - Problem library
+        - Options or backup/restore
+        - Build or installation
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Paste relevant console or service worker errors. Remove tokens and personal data first.
+      render: shell
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmations
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: I removed tokens, cookies, and personal data from this report.
+          required: true
